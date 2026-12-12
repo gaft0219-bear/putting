@@ -1,0 +1,897 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>PuttTrack - パター練習カウンター</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans JP -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+JP:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans JP', 'sans-serif'],
+          },
+          colors: {
+            greenDeep: '#064e3b',
+            greenMid: '#047857',
+            greenBright: '#10b981',
+            turfBg: '#f0fdf4',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* タップ時のハイライト無効化とスムーズな操作感 */
+    * {
+      -webkit-tap-highlight-color: transparent;
+    }
+    /* 横スクロールバー非表示 */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    /* カウントボタン押下時のアニメーション */
+    @keyframes popFeedback {
+      0% { transform: scale(1); }
+      40% { transform: scale(0.94); }
+      100% { transform: scale(1); }
+    }
+    .animate-pop {
+      animation: popFeedback 0.18s ease-out;
+    }
+    /* トースト通知アニメーション */
+    @keyframes slideDown {
+      0% { transform: translate(-50%, -120%); opacity: 0; }
+      100% { transform: translate(-50%, 0); opacity: 1; }
+    }
+    .toast-enter {
+      animation: slideDown 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    /* 円形プログレスバーのトランジション */
+    .progress-ring-circle {
+      transition: stroke-dashoffset 0.4s ease-out;
+      transform: rotate(-90deg);
+      transform-origin: 50% 50%;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans min-h-screen flex flex-col selection:bg-emerald-200">
+
+  <!-- トースト通知エリア（お祝い演出や操作フィードバック用） -->
+  <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-11/12 max-w-sm pointer-events-none"></div>
+
+  <!-- ヘッダー -->
+  <header class="bg-emerald-900 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-2.5">
+        <!-- ゴルフカップSVGアイコン -->
+        <div class="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center">
+          <svg class="w-5 h-5 text-emerald-300" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 21h12M12 17V3l7 3.5-7 3.5" />
+            <ellipse cx="12" cy="18" rx="5" ry="2" stroke="currentColor" stroke-width="2" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-extrabold tracking-tight leading-tight">PuttTrack</h1>
+          <p class="text-[11px] text-emerald-200/90 font-medium">パター練習カウンター</p>
+        </div>
+      </div>
+
+      <!-- 効果音トグルボタン -->
+      <button id="sound-toggle-btn" onclick="toggleSound()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all bg-emerald-800/80 hover:bg-emerald-700 border border-emerald-600/50 active:scale-95" aria-label="効果音の切り替え">
+        <span id="sound-icon"></span>
+        <span id="sound-label">音 OFF</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- メインコンテンツ（下部固定ボタンの余白を確保） -->
+  <main class="flex-1 max-w-2xl w-full mx-auto px-4 pt-4 pb-52 space-y-4">
+
+    <!-- 距離選択ピルタブ -->
+    <section aria-label="練習距離の選択">
+      <div class="flex items-center justify-between mb-1.5 px-1">
+        <span class="text-xs font-bold text-slate-500 uppercase tracking-wider">練習距離</span>
+        <span id="current-dist-badge" class="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">1m 選択中</span>
+      </div>
+      <div id="distance-tabs" class="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+        <!-- JSで動的生成 -->
+      </div>
+    </section>
+
+    <!-- メインスタッツカード -->
+    <section class="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-5 space-y-4">
+      <!-- 上段：カップイン率リング & 主要数値 -->
+      <div class="flex items-center justify-between gap-4">
+        <!-- SVG 円形プログレスインジケーター -->
+        <div class="relative w-28 h-28 flex-shrink-0 flex items-center justify-center">
+          <svg class="w-full h-full" viewBox="0 0 100 100">
+            <circle class="text-slate-100 stroke-current" stroke-width="10" cx="50" cy="50" r="40" fill="transparent"></circle>
+            <circle id="rate-ring" class="text-emerald-500 progress-ring-circle stroke-current" stroke-width="10" stroke-linecap="round" cx="50" cy="50" r="40" fill="transparent" stroke-dasharray="251.2" stroke-dashoffset="251.2"></circle>
+          </svg>
+          <div class="absolute inset-0 flex flex-col items-center justify-center text-center">
+            <span class="text-[10px] font-bold text-slate-400 leading-none">成功率</span>
+            <div class="flex items-baseline">
+              <span id="stat-rate" class="text-2xl font-extrabold text-slate-800 tracking-tight">0</span>
+              <span class="text-xs font-bold text-slate-500 ml-0.5">%</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- カップイン数 / 打数 & 選択中距離のミニ表示 -->
+        <div class="flex-1 space-y-2.5">
+          <div class="grid grid-cols-2 gap-2.5">
+            <div class="bg-emerald-50/80 border border-emerald-100 rounded-2xl p-3 text-center">
+              <div class="text-[11px] font-bold text-emerald-700">カップイン</div>
+              <div id="stat-in" class="text-3xl font-extrabold text-emerald-600 leading-tight mt-0.5">0</div>
+            </div>
+            <div class="bg-slate-50 border border-slate-200/70 rounded-2xl p-3 text-center">
+              <div class="text-[11px] font-bold text-slate-500">総打数</div>
+              <div id="stat-total" class="text-3xl font-extrabold text-slate-800 leading-tight mt-0.5">0</div>
+            </div>
+          </div>
+          <!-- 選択中距離のサマリー -->
+          <div class="flex items-center justify-between bg-slate-50 rounded-xl px-3 py-1.5 text-xs border border-slate-100">
+            <span class="font-bold text-slate-500"><span id="selected-dist-label" class="text-emerald-700">1m</span> の成績</span>
+            <span id="selected-dist-stats" class="font-extrabold text-slate-700">0 / 0 (0%)</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 中段：連続カップイン記録 -->
+      <div class="grid grid-cols-2 gap-2.5 pt-1 border-t border-slate-100">
+        <div class="flex items-center justify-between bg-amber-50/70 border border-amber-100 rounded-2xl px-3.5 py-2.5">
+          <div class="flex items-center gap-1.5">
+            <span class="text-base">🔥</span>
+            <span class="text-xs font-bold text-amber-800">現在の連続</span>
+          </div>
+          <span id="stat-streak" class="text-xl font-extrabold text-amber-600">0</span>
+        </div>
+        <div class="flex items-center justify-between bg-slate-50 border border-slate-100 rounded-2xl px-3.5 py-2.5">
+          <div class="flex items-center gap-1.5">
+            <span class="text-base">🏆</span>
+            <span class="text-xs font-bold text-slate-600">最高連続</span>
+          </div>
+          <span id="stat-max-streak" class="text-xl font-extrabold text-slate-800">0</span>
+        </div>
+      </div>
+
+      <!-- 下段：目標設定 & 進捗バー -->
+      <div class="pt-2 border-t border-slate-100 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <label for="goal-select" class="text-xs font-bold text-slate-500 flex items-center gap-1">
+            <span>🎯</span> 目標設定
+          </label>
+          <select id="goal-select" onchange="changeGoal(this.value)" class="text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200/70 rounded-xl px-3 py-1.5 border-none focus:ring-2 focus:ring-emerald-500 cursor-pointer transition-colors">
+            <option value="free">フリー（目標なし）</option>
+            <option value="shots_10">10球打つ</option>
+            <option value="shots_30">30球打つ</option>
+            <option value="streak_5">連続5回カップイン</option>
+            <option value="streak_10">連続10回カップイン</option>
+          </select>
+        </div>
+
+        <!-- 目標進捗エリア（フリー以外のとき表示） -->
+        <div id="goal-progress-container" class="hidden space-y-1">
+          <div class="flex items-center justify-between text-xs font-bold">
+            <span id="goal-status-text" class="text-emerald-700">進捗: 0 / 10</span>
+            <span id="goal-badge" class="hidden bg-amber-400 text-amber-950 text-[10px] font-extrabold px-2 py-0.5 rounded-full shadow-sm">🎉 目標達成！</span>
+          </div>
+          <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+            <div id="goal-progress-bar" class="h-full bg-emerald-500 rounded-full transition-all duration-300" style="width: 0%"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- セッション操作ボタン（記録して終了 / リセット） -->
+    <section class="grid grid-cols-2 gap-3">
+      <button onclick="openSaveModal()" class="flex items-center justify-center gap-2 bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-sm py-3 px-4 rounded-2xl shadow-sm active:scale-95 transition-all">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+        </svg>
+        記録して終了
+      </button>
+      <button onclick="openResetModal()" class="flex items-center justify-center gap-2 bg-white hover:bg-slate-100 text-slate-600 font-bold text-sm py-3 px-4 rounded-2xl border border-slate-200 shadow-sm active:scale-95 transition-all">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+        </svg>
+        リセット
+      </button>
+    </section>
+
+    <!-- 距離別の成績一覧 -->
+    <section class="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-5">
+      <h2 class="text-sm font-extrabold text-slate-700 mb-3 flex items-center gap-1.5">
+        <span class="w-1.5 h-4 bg-emerald-500 rounded-full"></span>
+        距離別の成績一覧
+      </h2>
+      <div id="distance-breakdown" class="space-y-2.5">
+        <!-- JSで動的生成 -->
+      </div>
+    </section>
+
+    <!-- 練習履歴一覧 -->
+    <section class="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-sm font-extrabold text-slate-700 flex items-center gap-1.5">
+          <span class="w-1.5 h-4 bg-emerald-700 rounded-full"></span>
+          練習履歴
+        </h2>
+        <span id="history-count" class="text-xs font-bold text-slate-400">0件</span>
+      </div>
+      <div id="history-list" class="space-y-3">
+        <!-- JSで動的生成 -->
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 画面下部固定：メインカウント操作パネル -->
+  <div class="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_20px_rgba(0,0,0,0.06)] z-40 pb-safe">
+    <div class="max-w-2xl mx-auto px-4 pt-2.5 pb-4 space-y-2.5">
+      
+      <!-- 上段：直近の履歴ドット & 1つ戻す(Undo)ボタン -->
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 overflow-hidden">
+          <span class="text-[11px] font-bold text-slate-400 flex-shrink-0">直近:</span>
+          <div id="recent-dots" class="flex items-center gap-1">
+            <span class="text-[11px] text-slate-300 font-medium">まだ打っていません</span>
+          </div>
+        </div>
+        <button id="undo-btn" onclick="undoShot()" disabled class="flex-shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 disabled:opacity-40 disabled:pointer-events-none active:scale-95 transition-all">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
+          </svg>
+          1つ戻す
+        </button>
+      </div>
+
+      <!-- 下段：大きなカウントボタン（外れ / カップイン） -->
+      <div class="grid grid-cols-2 gap-3">
+        <!-- 外れ (MISS) ボタン -->
+        <button id="btn-miss" onclick="recordShot('miss')" class="group relative flex flex-col items-center justify-center py-4 px-3 rounded-2xl bg-slate-100 hover:bg-rose-50 active:bg-rose-100 border-2 border-slate-200 hover:border-rose-300 text-slate-700 hover:text-rose-600 shadow-sm transition-all select-none">
+          <span class="text-xs font-extrabold tracking-widest uppercase opacity-60">MISS</span>
+          <span class="text-xl font-black mt-0.5 flex items-center gap-1.5">
+            <svg class="w-6 h-6 text-rose-500" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+            外れ
+          </span>
+        </button>
+
+        <!-- カップイン (IN) ボタン -->
+        <button id="btn-in" onclick="recordShot('in')" class="group relative flex flex-col items-center justify-center py-4 px-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 border-2 border-emerald-500 text-white shadow-md shadow-emerald-600/25 transition-all select-none">
+          <span class="text-xs font-extrabold tracking-widest uppercase text-emerald-100">CUP IN</span>
+          <span class="text-xl font-black mt-0.5 flex items-center gap-1.5">
+            <svg class="w-6 h-6 text-emerald-200" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
+            カップイン
+          </span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- モーダル：記録して終了 -->
+  <div id="save-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-xl space-y-4">
+      <h3 class="text-lg font-extrabold text-slate-800">練習を記録して終了</h3>
+      <div id="save-modal-summary" class="bg-emerald-50 rounded-2xl p-3.5 text-sm text-emerald-900 font-medium space-y-1">
+        <!-- JSでサマリー挿入 -->
+      </div>
+      <div>
+        <label for="session-memo" class="block text-xs font-bold text-slate-500 mb-1.5">一言メモ（任意）</label>
+        <input type="text" id="session-memo" maxlength="60" placeholder="例：1mの距離感が良かった、少し引っ掛け気味" class="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+      </div>
+      <div class="grid grid-cols-2 gap-2.5 pt-1">
+        <button onclick="closeModal('save-modal')" class="py-2.5 rounded-xl font-bold text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors">キャンセル</button>
+        <button onclick="confirmSaveSession()" class="py-2.5 rounded-xl font-bold text-sm text-white bg-emerald-600 hover:bg-emerald-700 transition-colors shadow-sm">保存する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- モーダル：リセット確認 -->
+  <div id="reset-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-xl space-y-4">
+      <h3 class="text-lg font-extrabold text-slate-800">現在のカウントをリセット</h3>
+      <p class="text-sm text-slate-600 leading-relaxed">現在のセッションの打数とカップイン数を0に戻しますか？（過去の練習履歴は消えません）</p>
+      <div class="grid grid-cols-2 gap-2.5 pt-1">
+        <button onclick="closeModal('reset-modal')" class="py-2.5 rounded-xl font-bold text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors">キャンセル</button>
+        <button onclick="confirmResetSession()" class="py-2.5 rounded-xl font-bold text-sm text-white bg-rose-600 hover:bg-rose-700 transition-colors shadow-sm">リセットする</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- JavaScript ロジック -->
+  <script>
+    // ==========================================
+    // 定数・状態管理
+    // ==========================================
+    const DISTANCES = ['1m', '1.5m', '2m', '3m', '5m', 'フリー'];
+    const STORAGE_KEYS = {
+      SESSION: 'putt_track_current_session_v1',
+      HISTORY: 'putt_track_history_v1',
+      SOUND: 'putt_track_sound_v1'
+    };
+
+    // 現在のセッション状態
+    let currentSession = {
+      shots: [], // { distance: string, result: 'in' | 'miss', timestamp: number }
+      selectedDistance: '1m',
+      goalType: 'free',
+      goalAchievedNotified: false
+    };
+
+    // 過去の練習履歴
+    let historyList = [];
+
+    // 効果音設定（デフォルトOFF：静かな練習環境への配慮）
+    let soundEnabled = false;
+    let audioCtx = null;
+
+    // ==========================================
+    // Web Audio API 効果音合成
+    // ==========================================
+    function initAudio() {
+      if (!audioCtx) {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (AudioContext) {
+          audioCtx = new AudioContext();
+        }
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    // カップイン音（軽快な「カランッ」という音）
+    function playCupInSound() {
+      if (!soundEnabled) return;
+      try {
+        initAudio();
+        const now = audioCtx.currentTime;
+        // 1音目
+        const osc1 = audioCtx.createOscillator();
+        const gain1 = audioCtx.createGain();
+        osc1.type = 'sine';
+        osc1.frequency.setValueAtTime(1046.5, now); // C6
+        osc1.frequency.exponentialRampToValueAtTime(1318.5, now + 0.08); // E6
+        gain1.gain.setValueAtTime(0.18, now);
+        gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+        osc1.connect(gain1);
+        gain1.connect(audioCtx.destination);
+        osc1.start(now);
+        osc1.stop(now + 0.22);
+
+        // 2音目（少し遅れてカップ底の響き）
+        const osc2 = audioCtx.createOscillator();
+        const gain2 = audioCtx.createGain();
+        osc2.type = 'triangle';
+        osc2.frequency.setValueAtTime(1568, now + 0.06); // G6
+        gain2.gain.setValueAtTime(0.12, now + 0.06);
+        gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        osc2.connect(gain2);
+        gain2.connect(audioCtx.destination);
+        osc2.start(now + 0.06);
+        osc2.stop(now + 0.28);
+      } catch (e) {
+        console.warn('Audio play failed:', e);
+      }
+    }
+
+    // 外れ音（控えめな「コツン」音）
+    function playMissSound() {
+      if (!soundEnabled) return;
+      try {
+        initAudio();
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(220, now);
+        osc.frequency.exponentialRampToValueAtTime(110, now + 0.09);
+        gain.gain.setValueAtTime(0.14, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.1);
+      } catch (e) {
+        console.warn('Audio play failed:', e);
+      }
+    }
+
+    // 目標達成時のファンファーレ音
+    function playGoalSound() {
+      if (!soundEnabled) return;
+      try {
+        initAudio();
+        const notes = [523.25, 659.25, 783.99, 1046.5]; // C5, E5, G5, C6
+        const now = audioCtx.currentTime;
+        notes.forEach((freq, idx) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.09);
+          gain.gain.setValueAtTime(0.15, now + idx * 0.09);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.09 + 0.3);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now + idx * 0.09);
+          osc.stop(now + idx * 0.09 + 0.3);
+        });
+      } catch (e) {
+        console.warn('Audio play failed:', e);
+      }
+    }
+
+    // ==========================================
+    // データ永続化 (localStorage)
+    // ==========================================
+    function loadData() {
+      try {
+        const savedSession = localStorage.getItem(STORAGE_KEYS.SESSION);
+        if (savedSession) {
+          const parsed = JSON.parse(savedSession);
+          currentSession = { ...currentSession, ...parsed };
+        }
+        const savedHistory = localStorage.getItem(STORAGE_KEYS.HISTORY);
+        if (savedHistory) {
+          historyList = JSON.parse(savedHistory);
+        }
+        const savedSound = localStorage.getItem(STORAGE_KEYS.SOUND);
+        if (savedSound !== null) {
+          soundEnabled = JSON.parse(savedSound);
+        }
+      } catch (e) {
+        console.error('Failed to load from localStorage:', e);
+      }
+    }
+
+    function saveData() {
+      try {
+        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(currentSession));
+        localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(historyList));
+        localStorage.setItem(STORAGE_KEYS.SOUND, JSON.stringify(soundEnabled));
+      } catch (e) {
+        console.error('Failed to save to localStorage:', e);
+      }
+    }
+
+    // ==========================================
+    // スタッツ計算ロジック（shots配列から常に正確に算出）
+    // ==========================================
+    function calculateStats(shots) {
+      let totalShots = shots.length;
+      let totalIn = 0;
+      let currentStreak = 0;
+      let maxStreak = 0;
+
+      // 距離別の初期化
+      const byDistance = {};
+      DISTANCES.forEach(d => {
+        byDistance[d] = { total: 0, in: 0, rate: 0 };
+      });
+
+      shots.forEach(shot => {
+        const d = byDistance[shot.distance] ? shot.distance : 'フリー';
+        byDistance[d].total += 1;
+        if (shot.result === 'in') {
+          totalIn += 1;
+          byDistance[d].in += 1;
+          currentStreak += 1;
+          if (currentStreak > maxStreak) maxStreak = currentStreak;
+        } else {
+          currentStreak = 0;
+        }
+      });
+
+      DISTANCES.forEach(d => {
+        byDistance[d].rate = byDistance[d].total > 0
+          ? Math.round((byDistance[d].in / byDistance[d].total) * 100)
+          : 0;
+      });
+
+      const rate = totalShots > 0 ? Math.round((totalIn / totalShots) * 100) : 0;
+
+      return { totalShots, totalIn, rate, currentStreak, maxStreak, byDistance };
+    }
+
+    // ==========================================
+    // ユーザーアクション
+    // ==========================================
+    function recordShot(result) {
+      // ボタンの視覚フィードバック
+      const btn = document.getElementById(result === 'in' ? 'btn-in' : 'btn-miss');
+      btn.classList.remove('animate-pop');
+      void btn.offsetWidth; // リフロー強制
+      btn.classList.add('animate-pop');
+
+      // 記録追加
+      currentSession.shots.push({
+        distance: currentSession.selectedDistance,
+        result: result,
+        timestamp: Date.now()
+      });
+
+      // 効果音再生
+      if (result === 'in') {
+        playCupInSound();
+      } else {
+        playMissSound();
+      }
+
+      // 目標達成チェック
+      checkGoalAchievement();
+
+      saveData();
+      renderAll();
+    }
+
+    function undoShot() {
+      if (currentSession.shots.length === 0) return;
+      currentSession.shots.pop();
+      // 目標未達に戻った場合は通知フラグもリセット
+      const stats = calculateStats(currentSession.shots);
+      if (!isGoalReached(stats)) {
+        currentSession.goalAchievedNotified = false;
+      }
+      saveData();
+      renderAll();
+      showToast('直前の1打を取り消しました', 'info');
+    }
+
+    function selectDistance(dist) {
+      currentSession.selectedDistance = dist;
+      saveData();
+      renderAll();
+    }
+
+    function changeGoal(goalType) {
+      currentSession.goalType = goalType;
+      currentSession.goalAchievedNotified = false;
+      // すでに達成しているかチェック
+      const stats = calculateStats(currentSession.shots);
+      if (isGoalReached(stats)) {
+        currentSession.goalAchievedNotified = true;
+      }
+      saveData();
+      renderAll();
+    }
+
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      saveData();
+      renderSoundButton();
+      if (soundEnabled) {
+        playCupInSound();
+        showToast('効果音をONにしました', 'info');
+      } else {
+        showToast('効果音をOFFにしました', 'info');
+      }
+    }
+
+    // ==========================================
+    // 目標チェック
+    // ==========================================
+    function getGoalProgress(stats) {
+      switch (currentSession.goalType) {
+        case 'shots_10':
+          return { current: stats.totalShots, target: 10, label: '球' };
+        case 'shots_30':
+          return { current: stats.totalShots, target: 30, label: '球' };
+        case 'streak_5':
+          return { current: stats.maxStreak, target: 5, label: '連続' };
+        case 'streak_10':
+          return { current: stats.maxStreak, target: 10, label: '連続' };
+        default:
+          return null;
+      }
+    }
+
+    function isGoalReached(stats) {
+      const progress = getGoalProgress(stats);
+      return progress ? progress.current >= progress.target : false;
+    }
+
+    function checkGoalAchievement() {
+      if (currentSession.goalType === 'free' || currentSession.goalAchievedNotified) return;
+      const stats = calculateStats(currentSession.shots);
+      if (isGoalReached(stats)) {
+        currentSession.goalAchievedNotified = true;
+        playGoalSound();
+        showToast('🎉 目標を達成しました！ナイスパット！', 'success');
+      }
+    }
+
+    // ==========================================
+    // モーダル・セッション保存・リセット・履歴削除
+    // ==========================================
+    function openSaveModal() {
+      if (currentSession.shots.length === 0) {
+        showToast('まだ1打も記録されていません', 'info');
+        return;
+      }
+      const stats = calculateStats(currentSession.shots);
+      document.getElementById('save-modal-summary').innerHTML = `
+        <div class="flex justify-between"><span>総打数 / カップイン</span><strong>${stats.totalShots}打 / ${stats.totalIn}回</strong></div>
+        <div class="flex justify-between"><span>カップイン率</span><strong>${stats.rate}%</strong></div>
+        <div class="flex justify-between"><span>最高連続記録</span><strong>${stats.maxStreak}連続</strong></div>
+      `;
+      document.getElementById('session-memo').value = '';
+      const modal = document.getElementById('save-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function confirmSaveSession() {
+      const stats = calculateStats(currentSession.shots);
+      const memo = document.getElementById('session-memo').value.trim();
+      const now = new Date();
+      const dateStr = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+      historyList.unshift({
+        id: Date.now(),
+        date: dateStr,
+        totalShots: stats.totalShots,
+        totalIn: stats.totalIn,
+        rate: stats.rate,
+        maxStreak: stats.maxStreak,
+        memo: memo
+      });
+
+      // セッションをクリア（選択距離と目標設定は維持）
+      currentSession.shots = [];
+      currentSession.goalAchievedNotified = false;
+
+      saveData();
+      closeModal('save-modal');
+      renderAll();
+      showToast('練習履歴を保存しました！', 'success');
+    }
+
+    function openResetModal() {
+      if (currentSession.shots.length === 0) {
+        showToast('すでにリセットされています', 'info');
+        return;
+      }
+      const modal = document.getElementById('reset-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function confirmResetSession() {
+      currentSession.shots = [];
+      currentSession.goalAchievedNotified = false;
+      saveData();
+      closeModal('reset-modal');
+      renderAll();
+      showToast('カウントをリセットしました', 'info');
+    }
+
+    function deleteHistory(id) {
+      historyList = historyList.filter(item => item.id !== id);
+      saveData();
+      renderHistory();
+      showToast('履歴を削除しました', 'info');
+    }
+
+    function closeModal(modalId) {
+      const modal = document.getElementById(modalId);
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    // ==========================================
+    // トースト通知
+    // ==========================================
+    let toastTimeout = null;
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const bgClass = type === 'success'
+        ? 'bg-emerald-700 text-white border-emerald-500'
+        : 'bg-slate-800 text-white border-slate-700';
+
+      container.innerHTML = `
+        <div class="toast-enter ${bgClass} border px-4 py-3 rounded-2xl shadow-lg text-sm font-bold text-center">
+          ${escapeHtml(message)}
+        </div>
+      `;
+
+      if (toastTimeout) clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        container.innerHTML = '';
+      }, 2600);
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, match => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[match]));
+    }
+
+    // ==========================================
+    // UI レンダリング
+    // ==========================================
+    function renderSoundButton() {
+      const iconEl = document.getElementById('sound-icon');
+      const labelEl = document.getElementById('sound-label');
+      const btn = document.getElementById('sound-toggle-btn');
+
+      if (soundEnabled) {
+        iconEl.innerHTML = `<svg class="w-4 h-4 text-emerald-300" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" /></svg>`;
+        labelEl.textContent = '音 ON';
+        btn.classList.add('bg-emerald-700', 'border-emerald-400');
+        btn.classList.remove('bg-emerald-800/80', 'border-emerald-600/50');
+      } else {
+        iconEl.innerHTML = `<svg class="w-4 h-4 text-emerald-200/70" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" /><path stroke-linecap="round" stroke-linejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" /></svg>`;
+        labelEl.textContent = '音 OFF';
+        btn.classList.remove('bg-emerald-700', 'border-emerald-400');
+        btn.classList.add('bg-emerald-800/80', 'border-emerald-600/50');
+      }
+    }
+
+    function renderDistanceTabs() {
+      const container = document.getElementById('distance-tabs');
+      container.innerHTML = DISTANCES.map(dist => {
+        const isActive = dist === currentSession.selectedDistance;
+        const activeClasses = isActive
+          ? 'bg-emerald-600 text-white shadow-sm border-emerald-600'
+          : 'bg-white text-slate-600 hover:bg-emerald-50 border-slate-200';
+        return `
+          <button onclick="selectDistance('${dist}')" class="flex-shrink-0 px-4 py-2 rounded-full text-sm font-bold border transition-all active:scale-95 ${activeClasses}">
+            ${dist}
+          </button>
+        `;
+      }).join('');
+
+      document.getElementById('current-dist-badge').textContent = `${currentSession.selectedDistance} 選択中`;
+    }
+
+    function renderMainStats(stats) {
+      document.getElementById('stat-in').textContent = stats.totalIn;
+      document.getElementById('stat-total').textContent = stats.totalShots;
+      document.getElementById('stat-rate').textContent = stats.rate;
+      document.getElementById('stat-streak').textContent = stats.currentStreak;
+      document.getElementById('stat-max-streak').textContent = stats.maxStreak;
+
+      // 円形リングの更新 (円周 2 * PI * 40 ≈ 251.2)
+      const circumference = 251.2;
+      const offset = circumference - (stats.rate / 100) * circumference;
+      document.getElementById('rate-ring').style.strokeDashoffset = offset;
+
+      // 選択中距離のミニスタッツ
+      const distStat = stats.byDistance[currentSession.selectedDistance];
+      document.getElementById('selected-dist-label').textContent = currentSession.selectedDistance;
+      document.getElementById('selected-dist-stats').textContent = `${distStat.in} / ${distStat.total} (${distStat.rate}%)`;
+
+      // 目標進捗
+      document.getElementById('goal-select').value = currentSession.goalType;
+      const goalContainer = document.getElementById('goal-progress-container');
+      const progress = getGoalProgress(stats);
+
+      if (progress) {
+        goalContainer.classList.remove('hidden');
+        const pct = Math.min(100, Math.round((progress.current / progress.target) * 100));
+        document.getElementById('goal-status-text').textContent = `進捗: ${progress.current} / ${progress.target}${progress.label}`;
+        document.getElementById('goal-progress-bar').style.width = `${pct}%`;
+
+        const badge = document.getElementById('goal-badge');
+        if (progress.current >= progress.target) {
+          badge.classList.remove('hidden');
+        } else {
+          badge.classList.add('hidden');
+        }
+      } else {
+        goalContainer.classList.add('hidden');
+      }
+
+      // Undoボタン状態 & 直近10打ドット
+      document.getElementById('undo-btn').disabled = currentSession.shots.length === 0;
+      const recentContainer = document.getElementById('recent-dots');
+      if (currentSession.shots.length === 0) {
+        recentContainer.innerHTML = `<span class="text-[11px] text-slate-400 font-medium">まだ打っていません</span>`;
+      } else {
+        const recent = currentSession.shots.slice(-10);
+        recentContainer.innerHTML = recent.map(s => {
+          return s.result === 'in'
+            ? `<span class="w-4 h-4 rounded-full bg-emerald-500 text-white text-[10px] font-bold flex items-center justify-center shadow-xs" title="${s.distance} カップイン">○</span>`
+            : `<span class="w-4 h-4 rounded-full bg-slate-200 text-slate-500 text-[10px] font-bold flex items-center justify-center" title="${s.distance} 外れ">×</span>`;
+        }).join('');
+      }
+    }
+
+    function renderDistanceBreakdown(stats) {
+      const container = document.getElementById('distance-breakdown');
+      container.innerHTML = DISTANCES.map(dist => {
+        const d = stats.byDistance[dist];
+        const isSelected = dist === currentSession.selectedDistance;
+        const rowHighlight = isSelected ? 'bg-emerald-50/70 border-emerald-200' : 'bg-slate-50/60 border-slate-100';
+        return `
+          <div class="rounded-2xl border px-3.5 py-2.5 ${rowHighlight} transition-colors">
+            <div class="flex items-center justify-between text-xs font-bold mb-1.5">
+              <span class="${isSelected ? 'text-emerald-800' : 'text-slate-700'}">${dist}</span>
+              <span class="text-slate-600">
+                <strong class="text-emerald-700">${d.in}</strong> / ${d.total}
+                <span class="ml-1 text-slate-400">(${d.rate}%)</span>
+              </span>
+            </div>
+            <div class="w-full h-1.5 bg-slate-200/80 rounded-full overflow-hidden">
+              <div class="h-full bg-emerald-500 rounded-full transition-all duration-300" style="width: ${d.rate}%"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderHistory() {
+      const container = document.getElementById('history-list');
+      document.getElementById('history-count').textContent = `${historyList.length}件`;
+
+      if (historyList.length === 0) {
+        container.innerHTML = `
+          <div class="text-center py-6 text-slate-400 text-xs font-medium bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+            まだ保存された練習履歴はありません。<br>練習後に「記録して終了」を押すとここに残ります。
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = historyList.map(item => `
+        <div class="bg-slate-50 rounded-2xl p-3.5 border border-slate-200/70 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-slate-500">${escapeHtml(item.date)}</span>
+            <button onclick="deleteHistory(${item.id})" class="text-xs font-bold text-slate-400 hover:text-rose-500 px-2 py-0.5 rounded-lg hover:bg-rose-50 transition-colors" aria-label="履歴を削除">
+              削除
+            </button>
+          </div>
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="bg-white rounded-xl py-1.5 px-2 border border-slate-100">
+              <div class="text-[10px] font-bold text-slate-400">カップイン/打数</div>
+              <div class="text-sm font-extrabold text-slate-800">${item.totalIn} / ${item.totalShots}</div>
+            </div>
+            <div class="bg-white rounded-xl py-1.5 px-2 border border-slate-100">
+              <div class="text-[10px] font-bold text-slate-400">成功率</div>
+              <div class="text-sm font-extrabold text-emerald-600">${item.rate}%</div>
+            </div>
+            <div class="bg-white rounded-xl py-1.5 px-2 border border-slate-100">
+              <div class="text-[10px] font-bold text-slate-400">最高連続</div>
+              <div class="text-sm font-extrabold text-amber-600">${item.maxStreak}回</div>
+            </div>
+          </div>
+          ${item.memo ? `<p class="text-xs text-slate-600 bg-white rounded-xl px-3 py-2 border border-slate-100">📝 ${escapeHtml(item.memo)}</p>` : ''}
+        </div>
+      `).join('');
+    }
+
+    function renderAll() {
+      const stats = calculateStats(currentSession.shots);
+      renderSoundButton();
+      renderDistanceTabs();
+      renderMainStats(stats);
+      renderDistanceBreakdown(stats);
+      renderHistory();
+    }
+
+    // ==========================================
+    // 初期化
+    // ==========================================
+    window.addEventListener('DOMContentLoaded', () => {
+      loadData();
+      renderAll();
+    });
+  </script>
+</body>
+</html>
